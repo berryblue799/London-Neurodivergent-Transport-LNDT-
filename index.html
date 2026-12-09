@@ -82,6 +82,11 @@ textarea{padding:12px 16px;min-height:80px;resize:vertical;font-size:16px}
 .fb{display:inline-flex;gap:6px}
 .linkbtn{border:0;background:none;padding:6px 0;font-size:15px;font-weight:700;color:var(--ink);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1.5px}
 .localtip{font-size:16px;line-height:1.5;max-width:44em;margin:0 0 4px}
+.from{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;font-size:16px}
+.from.on{background:var(--calmbg);color:var(--calm);border-radius:12px;padding:10px 14px}
+.from.on .linkbtn{color:var(--calm);font-size:14px}
+.banner{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;background:var(--paper);border:1.5px solid var(--line);border-radius:16px;padding:16px 18px}
+.here{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:700;color:var(--calm);background:var(--calmbg);border-radius:99px;padding:8px 12px}
 .why{font-size:15px;line-height:1.55;color:var(--ink);background:var(--paper);border-radius:14px;padding:14px 16px;max-width:40em}
 .ibody{font-size:18px;line-height:1.6;max-width:38em}
 /* routes drawn like a Tube map */
@@ -203,7 +208,19 @@ function vals() {
     Object.keys(AREAS).forEach((k) => AREAS[k].reports.forEach((r, i) => { r.id = k + ':' + i; r.up = [6, 3, 9, 2, 4][i % 5]; r.down = [0, 1, 1, 2, 0][i % 5]; }));
     const ORDER = ['EC2', 'N2', 'SW9', 'NW1', 'N1C', 'W12', 'E15'];
     const st = self.state || {};
-    const key = st.area || 'EC2';
+    const NEAR = st.near && st.near.services && st.near.services.length ? st.near : null;
+    if (NEAR) {
+      const svcs = NEAR.services.map((x) => x.svc);
+      const match = Object.keys(AREA_POS).map((k2) => ({ k2, km: kmBetween([NEAR.lat, NEAR.lon], AREA_POS[k2]) })).sort((a, b) => a.km - b.km)[0];
+      AREAS.LIVE = { label: 'Near you', name: NEAR.place, home: NEAR.place,
+        stations: svcs,
+        dest: Object.fromEntries(NEAR.services.map((x) => [x.svc, ((NEAR.arrivals[x.key] || [])[0] || {}).towards || ''])),
+        peaks: [['07:30', '09:30', 'the morning rush', 'wk'], ['17:00', '19:00', 'the evening rush', 'wk'], ['12:00', '17:00', 'weekend crowds', 'we']],
+        extra: match && match.km <= 1.2 ? AREAS[match.k2].extra : '',
+        places: [{ name: /oxford circus/i.test(NEAR.place) ? 'Bank' : 'Oxford Circus', legs: [{ svc: svcs[0], towards: '', how: '' }] }],
+        reports: NEAR.seed || [] };
+    }
+    const key = NEAR ? 'LIVE' : (st.area || 'EC2');
     const A = AREAS[key];
     const page = st.page || 'near';
     // ---- real London time, so every time on the page matches when it is opened
@@ -249,9 +266,16 @@ function vals() {
     const baseOf = (svc) => svc.split(' (')[0];
     const atOf = (svc) => (svc.match(/\(([^)]*)\)/) || [, ''])[1];
     const isBus = (svc) => svc.startsWith('Bus');
-    const VEH = (svc) => isBus(svc) ? [[3, 2], [9, 5], [16, 8]] : [[2, 1], [5, 3], [9, 6]];
+    const liveFor = (svc) => {
+      if (!NEAR) return null;
+      const sv = NEAR.services.find((x) => x.svc === svc);
+      const el = Math.floor((Date.now() - (NEAR.fetchedAt || Date.now())) / 60000);
+      return ((sv && NEAR.arrivals[sv.key]) || []).map((a) => ({ ...a, mins: a.mins - el })).filter((a) => a.mins >= 0).slice(0, 3);
+    };
+    const VEH = (svc) => NEAR ? liveFor(svc).map((a) => [a.mins, null, a]) : (isBus(svc) ? [[3, 2], [9, 5], [16, 8]] : [[2, 1], [5, 3], [9, 6]]);
+    const distOf = (svc) => { const sv = NEAR && NEAR.services.find((x) => x.svc === svc); return sv ? sv.dist : null; };
     const vehName = (svc) => isBus(svc) ? baseOf(svc).replace('Bus ', '') + ' bus' : baseOf(svc) + ' train';
-    const repFor = (svc, i) => all.find((r) => r.station === svc && r.veh === i && (r.to || A.dest[svc]) === towards);
+    const repFor = (svc, i) => all.find((r) => r.station === svc && r.veh === i && (NEAR || (r.to || A.dest[svc]) === towards));
     const firstWithVeh = A.stations.find((n) => all.some((r) => r.station === n && r.veh !== undefined && r.veh !== null && r.type !== 'Calm'));
     const destTxt = (st.dest || '').trim();
     const norm = (x) => x.toLowerCase().replace(/['’]/g, '').replace(/\s+/g, ' ').trim();
@@ -267,10 +291,12 @@ function vals() {
     const board = leg ? leg.svc : override ? st.board : aiSvc ? aiSvc : (st.board && A.stations.includes(st.board)) ? st.board : (firstWithVeh || A.stations[0]);
     const boardChosen = override || !!aiSvc || (!!st.board && A.stations.includes(st.board));
     const towards = leg ? leg.towards : override ? A.dest[board] : (aiSvc && aiFirst.towards) ? String(aiFirst.towards) : A.dest[board];
-    const vehs = VEH(board).map(([m, away], i) => ({ i, m, away, rep: repFor(board, i) }));
+    const vehs = VEH(board).map(([m, away, live], i) => ({ i, m, away, live, rep: repFor(board, i) }));
     const bad = (v) => v.rep && v.rep.type !== 'Calm';
     let tip;
-    if (bad(vehs[0])) {
+    if (!vehs.length) {
+      tip = 'TfL has no live times for this ' + (isBus(board) ? 'bus' : 'line') + ' here right now. It may not be running, or times are not published for it.';
+    } else if (bad(vehs[0])) {
       const ok = vehs.find((v) => !bad(v));
       tip = 'The ' + vehName(board) + ' due in ' + vehs[0].m + ' min was reported ' + vehs[0].rep.type.toLowerCase() + '. ' +
         (ok ? 'The one due in ' + ok.m + ' min has no problem reports, so it may be worth waiting for if you can.' : 'The next few have problems too, so consider another route.');
@@ -358,7 +384,7 @@ function vals() {
     else if (nextPeak) { insightHead = 'Calm right now. ' + tail; insightSub = 'It should stay that way until ' + clock(nextPeak.a) + ', when it gets busy with ' + nextPeak.what + '.'; }
     else { insightHead = 'The rush is over for today.'; insightSub = 'Services run less often later in the evening, so check times before you leave.'; }
 
-    const vehLabel = (svc, v, r) => r && r.left ? ' · on the ' + (isBus(svc) ? 'bus' : 'train') + ' that left at ' + r.left : r && r.where === 'at' ? (isBus(svc) ? ' · at the stop' : ' · on the platform') : v === undefined || v === null ? '' : ' · the one due in ' + VEH(svc)[v][0] + ' min';
+    const vehLabel = (svc, v, r) => r && r.left ? ' · on the ' + (isBus(svc) ? 'bus' : 'train') + ' that left at ' + r.left : r && r.where === 'at' ? (isBus(svc) ? ' · at the stop' : ' · on the platform') : v === undefined || v === null || !VEH(svc)[v] ? '' : ' · the one due in ' + VEH(svc)[v][0] + ' min';
     return {
       rated, avgRating: avg, followedN: followed, topBothers: topB.slice(0, 2).map((x) => x.toLowerCase()).join(' and '), personalTip, boardChosen, agoOf, voteInfo, vehLabel, all, AREAS, key, isBus, VEH, A_dest: A.dest, A, now, clock, period, weekday: wd, destTxt, place, aiOn, aiSvc, aiFirst, AI, lineName, baseOf, atOf, TAG,
       tabs: [['near', 'Near You'], ['report', 'Report'], ['rate', 'Rate Your Journey']].map(([p, label]) => ({
@@ -368,7 +394,7 @@ function vals() {
       goNear: go('near'), goReport: go('report'), goRate: go('rate'),
       areaKey: key,
       areaOptions: ORDER.map((k) => ({ key: k, text: AREAS[k].name + ' (' + AREAS[k].label + ')' })),
-      pickArea: (e) => self.setState({ area: e.target.value, dest: '', ai: null, where: null, arr: null, station: null, type: null, veh: null, board: null, posted: false, helpful: null }),
+      pickArea: (e) => self.setState({ geo: null, area: e.target.value, dest: '', ai: null, where: null, arr: null, station: null, type: null, veh: null, board: null, posted: false, helpful: null }),
       areaLabel: A.label, areaName: A.name, insightWhen: period(now), insightTime: clock(now),
       insightMain, insightHead, insightSub, insightAdvice: advice, flagLine, bestLine: the(best), bestAvg: bestS.avg, bestN: bestS.n, insightExtra: A.extra, journey: (() => {
         const def = A.places[0];
@@ -392,23 +418,23 @@ function vals() {
           pick: () => self.setState(st.board === name && (!aiSvc || override) ? { board: null, boardOverride: false } : { board: name, boardOverride: false, dest: '', ai: null, leg: 0 }) };
       }),
       feed: all.slice(0, 15).map((r) => ({ ...r, ...voteInfo(r), ago: agoOf(r), mine: String(r.id || '').startsWith('u'), fresh: !!r.ts && Date.now() - r.ts < 9000, bot: !!r.bot, label: r.station + vehLabel(r.station, r.veh, r), fg: TAG[r.type][0], bg: TAG[r.type][1] })),
-      routeFrom: A.home, dest: st.dest || '', setDest: (e) => self.setState({ dest: e.target.value, leg: 0 }),
+      routeFrom: A.home, geo: st.geo || null, dest: st.dest || '', setDest: (e) => self.setState({ dest: e.target.value, leg: 0 }),
       hasDest: !!destTxt, routeKnown: !!place, routeUnknown: !!destTxt && !place,
       destName: place ? place.name : '', routeHow: leg ? leg.how : '', manyLegs: !!place && place.legs.length > 1,
       legChips: place ? place.legs.map((l, i) => chip(baseOf(l.svc), i === legIdx, () => self.setState({ leg: i }))) : [],
       startChips: A.stations.map((n) => chip(n, board === n, () => self.setState({ board: n }))),
       destChips: A.places.map((pl) => chip(pl.name, !!place && place.name === pl.name, () => self.setState({ dest: pl.name, leg: 0 }))),
-      mapsUrl: 'https://www.google.com/maps/dir/?api=1&travelmode=transit&origin=' + encodeURIComponent(A.home + ', London') + '&destination=' + encodeURIComponent(destTxt + ', London'),
+      mapsUrl: 'https://www.google.com/maps/dir/?api=1&travelmode=transit&origin=' + encodeURIComponent(st.geo && st.geo.status === 'on' ? st.geo.lat + ',' + st.geo.lon : A.home + ', London') + '&destination=' + encodeURIComponent(destTxt + ', London'),
       boardName: baseOf(board), boardAt: atOf(board), vehWord: isBus(board) ? 'bus' : 'train', tip,
-      tipBg: bad(vehs[0]) ? 'var(--warnbg)' : 'var(--calmbg)', lineC: LC(baseOf(board)),
+      tipBg: !vehs.length ? 'var(--sel)' : bad(vehs[0]) ? 'var(--warnbg)' : 'var(--calmbg)', live: !!NEAR, nearPlace: NEAR ? NEAR.place : '', distOf, lineC: LC(baseOf(board)),
       stopNow: all.filter((r) => r.station === board && !r.left && (r.veh === undefined || r.veh === null) && (parseInt(agoOf(r), 10) || 0) <= 30).slice(0, 2)
         .map((r) => ({ ...r, ...voteInfo(r), ago: agoOf(r), mine: String(r.id || '').startsWith('u'), fg: TAG[r.type][0], bg: TAG[r.type][1] })),
       stopWord: isBus(board) ? 'stop' : 'platform',
       departed: all.filter((r) => r.station === board && r.left && (parseInt(agoOf(r), 10) || 0) <= 30).slice(0, 2)
         .map((r) => ({ ...r, ...voteInfo(r), ago: agoOf(r), mine: String(r.id || '').startsWith('u'), fg: TAG[r.type][0], bg: TAG[r.type][1] })),
       arrivals: vehs.map((v) => ({
-        mins: String(v.m), title: baseOf(board) + ' to ' + towards,
-        where: 'Due ' + clock(now + v.m) + ', ' + v.away + (isBus(board) ? (v.away === 1 ? ' stop' : ' stops') : (v.away === 1 ? ' station' : ' stations')) + ' away',
+        mins: v.m === 0 ? 'Due' : String(v.m), unit: v.m === 0 ? '' : 'min', title: baseOf(board) + (v.live ? (v.live.towards ? ' to ' + v.live.towards : '') : ' to ' + towards),
+        where: v.live ? (v.m === 0 ? 'Arriving now' : 'Due ' + clock(now + v.m)) + (v.live.platform ? ', ' + v.live.platform : '') + (v.live.location ? ', ' + v.live.location.charAt(0).toLowerCase() + v.live.location.slice(1) : '') : 'Due ' + clock(now + v.m) + ', ' + v.away + (isBus(board) ? (v.away === 1 ? ' stop' : ' stops') : (v.away === 1 ? ' station' : ' stations')) + ' away',
         ...(v.rep ? voteInfo(v.rep) : {}), has: !!v.rep, none: !v.rep, tag: v.rep ? v.rep.type : '', note: v.rep ? v.rep.note + ' · ' + agoOf(v.rep) : '',
         fg: v.rep ? TAG[v.rep.type][0] : '', bg: v.rep ? TAG[v.rep.type][1] : '',
         bad: bad(v),
@@ -457,6 +483,45 @@ function vals() {
     };
 }
 
+const AREA_POS = { EC2: [51.5178, -0.0823], N2: [51.5874, -0.1650], SW9: [51.4627, -0.1145], NW1: [51.5392, -0.1426], N1C: [51.5308, -0.1238], W12: [51.5046, -0.2187], E15: [51.5416, -0.0033] };
+const kmBetween = (a, b) => { const R = 6371, r = Math.PI / 180, dLa = (b[0] - a[0]) * r, dLo = (b[1] - a[1]) * r; const h = Math.sin(dLa / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+const CENTRE = [51.5074, -0.1278];
+function locate() {
+  if (!navigator.geolocation) { S.geo = { status: 'error' }; render(); return; }
+  S.geo = { status: 'asking' }; render();
+  navigator.geolocation.getCurrentPosition((pos) => {
+    const here = [pos.coords.latitude, pos.coords.longitude];
+    if (kmBetween(here, CENTRE) > 30) { S.geo = { status: 'far' }; render(); return; }
+    S.geo = { status: 'on', lat: here[0], lon: here[1] };
+    loadNear(true);
+  }, (err) => { S.geo = { status: err && err.code === 1 ? 'denied' : 'error' }; render(); }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 120000 });
+}
+async function loadNear(first) {
+  const g = S.geo;
+  if (!g || g.status !== 'on') return;
+  if (first) { S.nearStatus = 'loading'; render(); }
+  try {
+    const res = await fetch('/api/near?lat=' + g.lat.toFixed(5) + '&lon=' + g.lon.toFixed(5));
+    const d = await res.json();
+    if (!d || !d.ok) throw new Error('bad');
+    if (!d.services.length) { S.nearStatus = 'none'; S.near = null; render(); return; }
+    const prev = S.near;
+    const seed = prev && prev.seed ? prev.seed : seedReports(d);
+    S.near = { ...d, lat: g.lat, lon: g.lon, fetchedAt: Date.now(), seed };
+    S.nearStatus = 'ok';
+    if (first) Object.assign(S, { board: null, boardOverride: false, dest: '', ai: null, where: null, station: null, arr: null, type: null, posted: false, helpful: null });
+  } catch (e) { if (first) { S.nearStatus = 'error'; S.near = null; } }
+  render();
+}
+function seedReports(d) {
+  const rs = d.services.slice().sort(() => Math.random() - 0.5).slice(0, 3);
+  const kinds = [['Crowded', 'Platform very full'], ['Calm', 'Quiet, seats free'], ['Loud', 'Very loud announcements'], ['Hot', 'Warm in the carriages'], ['Delayed', 'Waiting a long time']];
+  return rs.map((x, i) => { const k = kinds[Math.floor(Math.random() * kinds.length)]; const hasLive = (d.arrivals[x.key] || []).length > 0; return { id: 'LIVE:' + i, station: x.svc, type: k[0], note: k[1], ts: Date.now() - (2 + Math.floor(Math.random() * 10)) * 60000, ago: '', up: [5, 2, 7][i], down: [0, 1, 0][i], ...(hasLive && i === 0 ? { veh: 0 } : {}) }; });
+}
+setInterval(() => { if (S.near && !document.hidden) loadNear(false); }, 45000);
+try { navigator.permissions && navigator.permissions.query({ name: 'geolocation' }).then((p) => { if (p.state === 'granted') locate(); }).catch(() => {}); } catch (e) {}
+const geoFrom = () => S.geo && S.geo.status === 'on' ? S.geo.lat.toFixed(5) + ',' + S.geo.lon.toFixed(5) : null;
+
 let H = [];
 const on = (fn) => { H.push(fn); return H.length - 1; };
 const votesB = (r) => `<span class="votes">${r.status === 'confirmed' ? '<span class="badge" style="color:var(--calm);background:var(--calmbg)">Confirmed</span>' : r.status === 'disputed' ? '<span class="badge" style="color:var(--warn);background:var(--warnbg)">Disputed</span>' : ''}<button class="vote" aria-pressed="${r.mineUp}" aria-label="Agree, ${r.upN} so far" data-h="${on(r.voteUp)}">👍 ${esc(r.upN)}</button><button class="vote" aria-pressed="${r.mineDown}" aria-label="Disagree, ${r.downN} so far" data-h="${on(r.voteDown)}">👎 ${esc(r.downN)}</button></span>`;
@@ -464,6 +529,23 @@ const chipB = (c, cls) => `<button class="chip ${cls || ''}" aria-pressed="${c.b
 const LINES = { 'central line': '#DC241F', 'northern line': '#1D1D1B', 'victoria line': '#0098D4', 'piccadilly line': '#1B3F94', 'jubilee line': '#959CA2', 'district line': '#00782A', 'circle line': '#E8B800', 'hammersmith & city line': '#E88FA6', 'metropolitan line': '#9B0056', 'bakerloo line': '#B36305', 'waterloo & city line': '#6FB8A2', 'elizabeth line': '#6950A1', 'weaver line': '#972861', 'mildmay line': '#437EC1', 'suffragette line': '#39B97A', 'liberty line': '#61686B', 'lioness line': '#E0A100', 'windrush line': '#EF4D5E', 'london overground': '#EE7C0E', 'dlr': '#00A4A7' };
 const LC = (name, mode) => { const n = String(name || '').toLowerCase().split(' (')[0].trim(); if (LINES[n]) return LINES[n]; if (mode === 'bus' || /^bus\b/.test(n) || /^[a-z]?\d+[a-z]?$/.test(n)) return '#C8102E'; if (mode === 'overground') return '#EE7C0E'; if (mode === 'dlr') return '#00A4A7'; if (mode === 'tram') return '#5FA82E'; if (mode === 'elizabeth') return '#6950A1'; return '#5B6274'; };
 const MODE = { walk: ['Walk', '#3E4F52', '#E7ECEC'], tube: ['Tube', '#1E4F8A', '#E3EDFA'], bus: ['Bus', '#8B1E3F', '#FBE4EA'], elizabeth: ['Elizabeth', '#5B3A8C', '#EEE7F8'], overground: ['Overground', '#8A3F06', '#FCEBDD'], dlr: ['DLR', '#1F5C3A', '#E1F1E7'], rail: ['Rail', '#3E4F52', '#E7ECEC'], tram: ['Tram', '#1F5C3A', '#E1F1E7'] };
+
+const PIN = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" style="flex:none"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2.5"/></svg>';
+function nearBanner(v) {
+  const g = S.geo || {};
+  if (v.live) return '';
+  if (g.status === 'asking' || S.nearStatus === 'loading') return `<div class="banner" role="status"><span class="spin"></span><span>Finding stops and live departures near you…</span></div>`;
+  const note = g.status === 'denied' ? 'Location is turned off for this site. You can allow it in your browser settings, or keep exploring the demo areas.'
+    : g.status === 'far' ? 'You seem to be outside London, so here is ' + v.areaName + ' as an example.'
+    : g.status === 'error' || S.nearStatus === 'error' ? 'Couldn’t load what’s near you just now. Here is ' + v.areaName + ' as an example.'
+    : S.nearStatus === 'none' ? 'No stations or bus stops within 700 m of you. Here is ' + v.areaName + ' as an example.'
+    : 'LNDT uses your location to show the real stops around you and their next departures. Until then, here is ' + v.areaName + ' as an example.';
+  return `<div class="banner">${PIN}<div style="flex:1 1 260px"><p style="font-weight:700">See what’s near you</p><p class="muted">${esc(note)}</p></div>${g.status === 'denied' || g.status === 'far' ? '' : `<button class="btn" style="min-height:44px" data-h="${on(locate)}">Use my location</button>`}</div>`;
+}
+function geoLine(v) {
+  if (S.geo && S.geo.status === 'on') return `<div class="from on">${PIN}<span><b>From your current location</b></span></div>`;
+  return `<div class="from"><span>From <b>${esc(v.routeFrom)}</b></span><button class="chip" style="min-height:38px;font-size:14px;display:inline-flex;gap:6px;align-items:center" data-h="${on(locate)}">${PIN}Use my location</button></div>`;
+}
 
 function calmBox(v, d) {
   const lines = [...new Set(d.steps.filter((x) => x.mode !== 'walk' && x.line).map((x) => v.lineName(x).toLowerCase()))];
@@ -474,7 +556,7 @@ function calmBox(v, d) {
   const where = (r) => {
     const base = v.baseOf(r.station), at = v.atOf(r.station).replace(/ station$/, '');
     if (r.left) return 'the ' + base + (v.isBus(r.station) ? '' : ' train') + ' that left ' + at + ' at ' + r.left;
-    if (typeof r.veh === 'number') return 'the ' + base + ' ' + (v.isBus(r.station) ? 'bus' : 'train') + ' due at ' + at + ' in ' + v.VEH(r.station)[r.veh][0] + ' min';
+    if (typeof r.veh === 'number') return 'the ' + base + ' ' + (v.isBus(r.station) ? 'bus' : 'train') + (v.VEH(r.station)[r.veh] ? ' due at ' + at + ' in ' + v.VEH(r.station)[r.veh][0] + ' min' : ' at ' + at);
     return base + (v.isBus(r.station) ? ' stop' : ' platform') + ' at ' + at;
   };
   const items = onRoute.map(({ r, vi }) => `<li><b>${esc(r.type)}</b> on ${esc(where(r))}: ${esc(r.note.split(' · ')[0])} <span class="muted" style="display:inline;font-size:13px">(${esc(v.agoOf(r).toLowerCase())}${vi.status === 'confirmed' ? ', confirmed by ' + esc(vi.upN) + ' people' : ''})</span></li>`).join('');
@@ -532,20 +614,21 @@ function routeAI(v) {
 function boardCard(v) {
   return `  <section class="card" id="board">
       <p class="eyebrow">${v.aiOn && v.aiSvc ? 'Your first step, live' : 'Live departures'}</p><h2 style="display:flex;align-items:center;gap:12px"><span class="swatch" style="--c:${v.lineC};width:28px;height:10px"></span>Next ${esc(v.boardName)} from ${esc(v.boardAt)}</h2>
-      <p class="muted">Reports come from people already on each ${esc(v.vehWord)} further up the route, so you know which one to wait for.</p>
+      <p class="muted">${v.live ? 'Live times from TfL. ' : ''}Reports come from people already on each ${esc(v.vehWord)} further up the route, so you know which one to wait for.</p>
       <p class="tip" style="background:${v.tipBg}">${esc(v.tip)}</p>
       ${v.stopNow.length ? `<div style="display:flex;flex-direction:column;gap:6px"><p class="q" style="margin:0">On the ${esc(v.stopWord)} at ${esc(v.boardAt)} right now</p>${v.stopNow.map((r) => `<div class="arr" style="--c:${v.lineC};border-style:dashed"><span class="tag" style="color:${r.fg};background:${r.bg}">${esc(r.type)}</span>${r.mine ? '<span class="badge" style="color:#fff;background:var(--ink)">Your report</span>' : ''}<span class="muted" style="flex:1 1 220px;font-size:14px">${esc(r.note)} · ${esc(r.ago)}</span>${votesB(r)}</div>`).join('')}</div>` : ''}
       ${v.departed.length ? `<div style="display:flex;flex-direction:column;gap:6px"><p class="q" style="margin:0">Just left ${esc(v.boardAt)}</p>${v.departed.map((r) => `<div class="arr" style="--c:${v.lineC};border-style:dashed"><p class="mins" style="font-size:15px;font-weight:700">Left ${esc(r.left)}</p><span class="tag" style="color:${r.fg};background:${r.bg}">${esc(r.type)}</span>${r.mine ? '<span class="badge" style="color:#fff;background:var(--ink)">Your report</span>' : ''}<span class="muted" style="flex:1 1 220px;font-size:14px">${esc(r.note)} · ${esc(r.ago)} · people further along the line can see this</span>${votesB(r)}</div>`).join('')}</div>` : ''}
       <h3>Coming next</h3>
-      ${v.arrivals.map((a) => `<div class="arr${a.bad ? ' bad' : ''}" style="--c:${v.lineC}"><p class="mins"><b>${esc(a.mins)}</b> <span class="muted" style="font-size:13px;display:inline">min</span></p><div style="flex:1 1 220px;display:flex;flex-direction:column;gap:2px"><span style="font-size:17px;font-weight:700">${esc(a.title)}</span><span class="muted" style="font-size:14px">${esc(a.where)}</span></div>${a.has ? `<span class="row" style="gap:6px;flex:1 1 220px"><span class="tag" style="color:${a.fg};background:${a.bg}">${esc(a.tag)}</span><span class="muted" style="font-size:13px">${esc(a.note)}</span>${votesB(a)}</span>` : `<span class="muted" style="font-size:13px;flex:1 1 220px">No reports on this one</span>`}</div>`).join('')}
+      ${!v.arrivals.length ? '' : ''}${v.arrivals.map((a) => `<div class="arr${a.bad ? ' bad' : ''}" style="--c:${v.lineC}"><p class="mins"><b>${esc(a.mins)}</b> <span class="muted" style="font-size:13px;display:inline">${esc(a.unit)}</span></p><div style="flex:1 1 220px;display:flex;flex-direction:column;gap:2px"><span style="font-size:17px;font-weight:700">${esc(a.title)}</span><span class="muted" style="font-size:14px">${esc(a.where)}</span></div>${a.has ? `<span class="row" style="gap:6px;flex:1 1 220px"><span class="tag" style="color:${a.fg};background:${a.bg}">${esc(a.tag)}</span><span class="muted" style="font-size:13px">${esc(a.note)}</span>${votesB(a)}</span>` : `<span class="muted" style="font-size:13px;flex:1 1 220px">No reports on this one</span>`}</div>`).join('')}
   </section>
 `;
 }
 
 function near(v) {
   return `
+  ${nearBanner(v)}
   <section class="insight" aria-label="Your personal insight">
-    <p class="eyebrow">Your insight for ${esc(v.areaName)}, ${esc(v.insightTime)}</p>
+    <p class="eyebrow">Your insight ${v.live ? 'near' : 'for'} ${esc(v.areaName)}, ${esc(v.insightTime)}</p>
     <div class="ihd"><h1 class="ihead">${esc(v.insightHead)}</h1><p class="isub">${esc(v.insightSub)}</p></div>
     <p class="ibody">${esc(v.insightAdvice)}</p>
     <div class="irow">
@@ -555,7 +638,7 @@ function near(v) {
     ${S.why ? `<p class="why">Your calmest way to travel here is ${esc(v.bestLine)}, averaging ${esc(v.bestAvg)} out of 5 over ${esc(v.bestN)} journeys. ${esc(v.flagLine)} It is built from <b>your ${esc(v.rated)} rated journeys</b>, not the community feed: you say ${esc(v.topBothers)} bother you most, your journeys average ${esc(v.avgRating)} out of 5, and you followed ${esc(v.followedN)} of your insights. Every journey you rate makes it more accurate.</p>` : ''}
   </section>
   <section class="card" style="gap:14px">
-    <div style="display:flex;flex-direction:column;gap:6px"><h2>Where are you going?</h2><p class="muted">From ${esc(v.routeFrom)}. Type any address, postcode or station. The calmer-journey tip uses live reports from the community.</p></div>
+    <div style="display:flex;flex-direction:column;gap:6px"><h2>Where are you going?</h2>${geoLine(v)}<p class="muted">Type any address, postcode or station. The calmer-journey tip uses live reports from the community.</p></div>
     <form class="row" data-form="dest" style="gap:10px"><label for="dest" class="sr">Destination</label><input id="dest" type="text" autocomplete="off" value="${esc(v.dest)}" placeholder="e.g. 12 Fortis Green Road N10, or a friend’s postcode" style="flex:1 1 300px"></form>
     ${v.routeKnown ? `<div style="display:flex;flex-direction:column;gap:8px"><p style="font-size:16px"><b>To ${esc(v.destName)}:</b> ${esc(v.routeHow)}</p>${v.manyLegs ? `<div class="row"><span class="muted">Ways to start:</span>${v.legChips.map((c) => chipB(c)).join('')}</div>` : ''}</div>` : ''}
     ${v.routeUnknown ? routeAI(v) : ''}
@@ -563,9 +646,9 @@ function near(v) {
     ${v.hasDest ? `<a class="btn ghost" style="align-self:flex-start" href="${esc(v.mapsUrl)}" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>` : ''}
   </section>
   <section style="display:flex;flex-direction:column;gap:10px">
-    <div class="sechead"><h2>Nearby</h2><p class="muted">Pick a line or bus to see its next departures</p></div>
-    <p class="localtip"><b>Local tip:</b> ${esc(v.insightExtra)}</p>
-    <div class="strip">${v.stations.map((s) => `<button class="schip" aria-pressed="${s.pressed}" data-h="${on(s.pick)}"><span class="nm"><span class="swatch" style="--c:${LC(v.baseOf(s.name))}"></span><b>${esc(v.baseOf(s.name))}</b> <span class="muted" style="display:inline;font-size:14px">${esc(v.atOf(s.name).replace(/ station$/, ''))}</span></span><span style="font-size:14px;${s.has ? 'font-weight:700;color:' + s.fg : 'color:var(--muted)'}">${s.has ? esc(s.tag) + ', ' + esc(s.ago.toLowerCase()) : 'No reports'}</span></button>`).join('')}</div>
+    <div class="sechead"><h2>Nearby</h2><p class="muted">${v.live ? 'Live times from TfL. Pick a line or bus' : 'Pick a line or bus to see its next departures'}</p></div>
+    ${v.insightExtra ? `<p class="localtip"><b>Local tip:</b> ${esc(v.insightExtra)}</p>` : ''}
+    <div class="strip">${v.stations.map((s) => `<button class="schip" aria-pressed="${s.pressed}" data-h="${on(s.pick)}"><span class="nm"><span class="swatch" style="--c:${LC(v.baseOf(s.name))}"></span><b>${esc(v.baseOf(s.name))}</b> <span class="muted" style="display:inline;font-size:14px">${esc(v.atOf(s.name).replace(/ station$/, ''))}${v.distOf(s.name) != null ? ', ' + esc(v.distOf(s.name)) + ' m' : ''}</span></span><span style="font-size:14px;${s.has ? 'font-weight:700;color:' + s.fg : 'color:var(--muted)'}">${s.has ? esc(s.tag) + ', ' + esc(s.ago.toLowerCase()) : 'No reports'}</span></button>`).join('')}</div>
   </section>
   ${v.boardChosen ? boardCard(v) : ''}
   <section style="display:flex;flex-direction:column;gap:12px">
@@ -628,7 +711,7 @@ function render() {
   try { v = vals(); } catch (e) { app.innerHTML = '<p class="muted">Something went wrong loading the page.</p>'; return; }
   app.innerHTML = `<header class="top"><p class="brand"><svg width="40" height="18" viewBox="0 0 40 18" aria-hidden="true"><path d="M9 9h22" stroke="#1D2433" stroke-width="5"/><circle cx="9" cy="9" r="6" fill="#fff" stroke="#1D2433" stroke-width="4"/><circle cx="31" cy="9" r="6" fill="#fff" stroke="#1D2433" stroke-width="4"/></svg><b>LNDT</b><span>London Neurodivergent Transport</span></p>
     <nav class="tabs">${v.tabs.map((t) => `<button class="tab" aria-current="${t.current}" data-h="${on(t.go)}">${esc(t.label)}</button>`).join('')}</nav>
-    <div class="area"><label for="area">Area</label><select id="area">${v.areaOptions.map((o) => `<option value="${esc(o.key)}"${o.key === v.areaKey ? ' selected' : ''}>${esc(o.text)}</option>`).join('')}</select></div></header>
+    <div class="area">${v.live ? `<span class="here">${PIN}Near ${esc(v.nearPlace)}</span><button class="linkbtn" style="font-size:14px" data-h="${on(() => { S.near = null; S.geo = null; S.nearStatus = null; S.board = null; render(); })}">Try a demo area</button>` : `<label for="area">Demo area</label><select id="area">${v.areaOptions.map((o) => `<option value="${esc(o.key)}"${o.key === v.areaKey ? ' selected' : ''}>${esc(o.text)}</option>`).join('')}</select>`}</div></header>
     ${v.onNear ? near(v) : v.onReport ? report(v) : rate(v)}`;
   app._pickArea = v.pickArea;
   if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); try { if (pos != null) el.setSelectionRange(pos, pos); } catch (e) {} } }
@@ -640,7 +723,7 @@ async function planAI() {
   if (!dest) return;
   S.ai = { status: 'loading', forDest: dest }; S.boardOverride = false; render();
   try {
-    const res = await fetch('/api/route?from=' + encodeURIComponent(v.A.home + ', London') + '&to=' + encodeURIComponent(dest));
+    const res = await fetch('/api/route?from=' + encodeURIComponent(geoFrom() || v.A.home + ', London') + '&to=' + encodeURIComponent(dest));
     const out = await res.json();
     const ok = out && out.ok === true && Array.isArray(out.steps) && out.steps.length > 0;
     const data = ok ? {
@@ -692,7 +775,7 @@ function simStep() {
     const svc = onRoute.length && Math.random() < 0.6 ? pick(onRoute) : pick(v.A.stations), type = weighted(), bus = v.isBus(svc), roll = Math.random();
     const level = pick(['Mild', 'Noticeable', 'Noticeable', 'Overwhelming']);
     const entry = { id: 'b' + Date.now() + Math.floor(Math.random() * 1000), ts: Date.now(), bot: true, up: 0, down: 0, station: svc, type, ago: 'Just now' };
-    if (roll < 0.4) { const i = Math.floor(Math.random() * 3); entry.veh = i; entry.to = null; entry.note = pick(NOTES[type]) + ', reported ' + (i + 2) + (bus ? ' stops' : ' stations') + ' back · ' + level; }
+    if (roll < 0.4 && v.VEH(svc).length) { const i = Math.floor(Math.random() * v.VEH(svc).length); entry.veh = i; entry.to = null; entry.note = pick(NOTES[type]) + ', reported ' + (i + 2) + (bus ? ' stops' : ' stations') + ' back · ' + level; }
     else if (roll < 0.7) { entry.where = 'on'; entry.left = v.clock(v.now - (1 + Math.floor(Math.random() * 9))); entry.note = pick(NOTES[type]) + ' · ' + level; }
     else { entry.where = 'at'; entry.note = pick(NOTES[type]) + ' · ' + level; }
     S.reports = { ...(S.reports || {}), [k]: [entry, ...list].slice(0, 30) };
