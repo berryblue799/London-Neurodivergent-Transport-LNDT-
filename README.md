@@ -1,6 +1,6 @@
 # London Neurodivergent Transport (LNDT)
 
-A prototype journey companion for neurodivergent commuters in London, built for the BM3103 New Venture Creation module (City St George's, University of London).
+A prototype journey companion for neurodivergent commuters in London, built for the BM3103 New Venture Creation module at the Bayes Business School (City St George's, University of London).
 
 LNDT combines two ideas:
 
@@ -28,6 +28,4 @@ LNDT combines two ideas:
 
 Opening `index.html` on its own also works, but the route planner needs the Netlify function.
 
-## Team
 
-Thomas Eibel, Ember Andza and Isak Tari Cemali. The prototype was built with the help of Claude (Anthropic).
